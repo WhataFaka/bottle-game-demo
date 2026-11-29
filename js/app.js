@@ -129,7 +129,6 @@
     const reduced=motionQuery.matches||!save.settings.animations,flight=pourAnimationDuration(flow.amount,reduced);
     try{
     if(!reduced){
-        await wait(POUR_TIMING.prepare*POUR_TIMING.speed*1000);if(activePours.get(flow.id)!==flow)return;
         flow.phase='flow';
         if(!pixiRenderer)throw new Error('Pixi renderer is unavailable');
         const visual=pixiRenderer.animatePour({from:flow.from,to:flow.to,sourceStart:flow.sourceStart,targetStart:flow.targetStart,sourceAfter:flow.sourceAfter,targetAfter:flow.targetAfter,hiddenSourceStart:flow.hiddenSourceStart,hiddenTargetStart:flow.hiddenTargetStart,color:flow.color,duration:flight,timing:POUR_TIMING});
@@ -153,7 +152,6 @@
     }
     if(remainingMoves<=0)handleFailure('Лимит ходов исчерпан');else if(isDeadlocked(bottles,levelColors))handleFailure('Допустимых ходов больше нет');
   }
-  function wait(milliseconds){return new Promise(resolve=>setTimeout(resolve,milliseconds))}
   function showToast(message){const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),1700)}
   function localDay(){const date=new Date();return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`}
   function renderLives(effect='',themeName=save.settings.theme){

@@ -1,7 +1,7 @@
 /* Pure game rules: bottle contents are arrays ordered bottom to top. */
 (() => {
   const CAPACITY = 4;
-  const POUR_TIMING=Object.freeze({speed:.72,prepare:.22,return:.18,raise:.14,travelMin:.17,travelMax:.37,tilt:.18,streamFade:.10,straighten:.16,selection:.22});
+  const POUR_TIMING=Object.freeze({speed:.72,return:.18,travelMin:.17,travelMax:.37,tilt:.18,streamFade:.10,straighten:.16,selection:.22});
   const PALETTE=window.GameThemes?.liquidPalettes?.classic||['#f43f5e','#ff8a00','#ffd000','#18b86a','#00b9d6','#3867f5','#8d45e8','#e843b5','#77bd12','#b83e12'];
   const LATE_PALETTE=window.GameThemes?.liquidPalettes?.late||['#e11d48','#fb6b00','#f4c400','#00a878','#00a9d6','#2452c9','#7436d1','#c02a91','#58a80b','#9b4617'];
   function paletteForLevel(level){return level>=51?LATE_PALETTE:PALETTE}

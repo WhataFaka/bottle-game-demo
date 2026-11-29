@@ -152,11 +152,11 @@
       app.renderer.render({container:root});
     }
     function setState(state){
-      latest={...state,bottles:state.bottles.map(b=>b.slice()),lifted:[...(state.lifted||[])],pours:[...(state.pours||[])],reserved:[...(state.reserved||[])]};reconcileViews(latest.bottles.length);refreshLayout();draw(latest);
+      latest={...state,bottles:state.bottles.map(b=>b.slice()),lifted:[...(state.lifted||[])],pours:[...(state.pours||[])],reserved:[...(state.reserved||[])]};reconcileViews(latest.bottles.length);refreshLayout();scheduleDraw();
       for(let i=0;i<views.length;i++){const view=views[i],lift=latest.selected===i||latest.lifted.includes(i)?-16:0;if(Math.abs(view.pose.selectedLift-lift)<.1)continue;selectionTweens.get(view.pose)?.kill();if(window.gsap&&latest.animations!==false)selectionTweens.set(view.pose,window.gsap.to(view.pose,{selectedLift:lift,duration:.22,ease:'sine.out',overwrite:true,onUpdate:scheduleDraw,onComplete:()=>selectionTweens.delete(view.pose)}));else{view.pose.selectedLift=lift;selectionTweens.delete(view.pose)}}
     }
     function setHint(hint){latest={...latest,hint};scheduleDraw()}
-    function animatePour({from,to,sourceStart,targetStart,sourceAfter,targetAfter,hiddenSourceStart,hiddenTargetStart,color,duration,timing=window.WaterSort?.POUR_TIMING||{speed:1,raise:.14,travelMin:.17,travelMax:.37,tilt:.18,streamFade:.10,straighten:.16,return:.18}}){
+    function animatePour({from,to,sourceStart,targetStart,sourceAfter,targetAfter,hiddenSourceStart,hiddenTargetStart,color,duration,timing=window.WaterSort?.POUR_TIMING||{speed:1,travelMin:.17,travelMax:.37,tilt:.18,streamFade:.10,straighten:.16,return:.18}}){
       if(!window.gsap)return Promise.reject(new Error('GSAP is unavailable'));
       if(activeFlows.some(flow=>[flow.from,flow.to].includes(from)||[flow.from,flow.to].includes(to)))return Promise.reject(new Error('Bottle is already reserved by an active pour'));
       const sourceView=views[from],targetView=views[to];if(!sourceView||!targetView)return Promise.reject(new Error('Bottle view is not available'));
@@ -168,10 +168,9 @@
       return new Promise(resolve=>{
         const finish=()=>{if(flow.finished)return;flow.finished=true;flow.visual?.destroy();flow.visual=null;const index=activeFlows.indexOf(flow);if(index>=0)activeFlows.splice(index,1);sourceView.pose.x=sourceView.pose.y=sourceView.pose.rotation=0;sourceView.pose.scale=1;scheduleDraw();resolve()};flow.finish=finish;
         const gsap=window.gsap;
-        const phase=name=>(timing[name]||0)*(timing.speed||1),pose=sourceView.pose,curve=trajectory.curve,curveLength=Math.max(1,curveMetrics(curve,sourceView.baseScale,[]).length),travelMs=clamp(curveLength/500,phase('travelMin'),phase('travelMax')),raisedY=trajectory.route[0].y-sourceView.baseY,motion={progress:0},returnMotion={progress:0},returnCurve={p0:curve.p3,p1:curve.p2,p2:curve.p1,p3:curve.p0};let timeline;timeline=gsap.timeline({onUpdate:scheduleDraw,onComplete:()=>{timelines.delete(timeline);finish()}});timelines.add(timeline);flow.timeline=timeline;
-        if(Math.abs(pose.y-raisedY)>.5)timeline.to(pose,{y:raisedY,duration:phase('raise'),ease:'sine.out'});
-        timeline.to(motion,{progress:1,duration:travelMs,ease:'power2.inOut',onUpdate:()=>{const point=cubicPoint(curve,motion.progress);pose.x=point.x-sourceView.baseX;pose.y=point.y-sourceView.baseY}});
-        timeline.to(pose,{rotation:trajectory.angle,duration:phase('tilt'),ease:'sine.inOut'});
+        const phase=name=>(timing[name]||0)*(timing.speed||1),pose=sourceView.pose,curve={...trajectory.curve,p0:{x:sourceView.baseX+pose.x,y:sourceView.baseY+pose.y}},curveLength=Math.max(1,curveMetrics(curve,sourceView.baseScale,[]).length),travelMs=clamp(curveLength/500,phase('travelMin'),phase('travelMax')),travelDuration=travelMs+phase('tilt'),motion={progress:0},returnMotion={progress:0},returnCurve={p0:curve.p3,p1:curve.p2,p2:curve.p1,p3:{x:sourceView.baseX,y:sourceView.baseY}};let timeline;timeline=gsap.timeline({onUpdate:scheduleDraw,onComplete:()=>{timelines.delete(timeline);finish()}});timelines.add(timeline);flow.timeline=timeline;
+        // Carry any in-flight selection lift into the path before cancelling its tween.
+        timeline.to(motion,{progress:1,duration:travelDuration,ease:'power2.inOut',onUpdate:()=>{const point=cubicPoint(curve,motion.progress);pose.x=point.x-sourceView.baseX;pose.y=point.y-sourceView.baseY;pose.rotation=trajectory.angle*motion.progress}});
         flow.streamStart=timeline.duration();
         timeline.to(flow,{streamProgress:1,streamAlpha:1,duration:phase('streamFade'),ease:'sine.in'});
         flow.contactStart=timeline.duration();
@@ -179,12 +178,15 @@
         flow.fadeStart=timeline.duration();
         timeline.to(flow,{streamAlpha:0,duration:phase('streamFade'),ease:'sine.out'});
         flow.dropStart=flow.fadeStart+phase('streamFade')/9;
-        timeline.to(pose,{rotation:0,duration:phase('straighten'),ease:'sine.inOut'});
-        flow.dropEnd=timeline.duration();
-        timeline.to(returnMotion,{progress:1,duration:Math.max(.12,phase('return')*.7),ease:'power2.inOut',onUpdate:()=>{const point=cubicPoint(returnCurve,returnMotion.progress);pose.x=point.x-sourceView.baseX;pose.y=point.y-sourceView.baseY}}).to(pose,{x:0,y:0,duration:Math.max(.08,phase('return')*.3),ease:'sine.inOut'});
+        const returnStart=timeline.duration(),straightenDuration=phase('straighten'),returnDuration=straightenDuration+Math.max(.12,phase('return'));
+        timeline.to(returnMotion,{progress:1,duration:returnDuration,ease:'sine.inOut',onUpdate:()=>{const point=cubicPoint(returnCurve,returnMotion.progress),straightenProgress=clamp(returnMotion.progress*returnDuration/Math.max(.001,straightenDuration),0,1);pose.x=point.x-sourceView.baseX;pose.y=point.y-sourceView.baseY;pose.rotation=trajectory.angle*(1-smoothUnit(straightenProgress))}});
+        // Let the final drip travel while the bottle starts straightening, then dispose it.
+        flow.dropEnd=returnStart+straightenDuration;
       });
     }
-    const layoutTimer=window.setInterval(()=>{if(!document.hidden)scheduleDraw()},1000/30);
+    // GSAP already requests a draw on every animation tick; the idle timer is only
+    // needed for ambient bubbles and hint shimmer, so skip it while tweens are active.
+    const layoutTimer=window.setInterval(()=>{if(!document.hidden&&!activeFlows.length&&!selectionTweens.size)scheduleDraw()},1000/30);
     return{setState,setHint,animatePour,resize,get activePourCount(){return activeFlows.length},stop(){for(const timeline of timelines)timeline.kill();timelines.clear();for(const flow of [...activeFlows])flow.finish?.();activeFlows.length=0;for(const tween of selectionTweens.values())tween.kill();selectionTweens.clear();views.forEach(v=>{v.pose.x=v.pose.y=v.pose.rotation=v.pose.selectedLift=0;v.pose.scale=1});draw(latest)},destroy(){destroyed=true;window.clearInterval(layoutTimer);observer.disconnect();for(const timeline of timelines)timeline.kill();for(const tween of selectionTweens.values())tween.kill();timelines.clear();for(const flow of [...activeFlows])flow.finish?.();activeFlows.length=0;selectionTweens.clear();app.destroy(true,{children:true,texture:true,textureSource:true});glassGradient.destroy();for(const gradient of liquidGradients.values())gradient.destroy();for(const gradient of capGradients.values())gradient.destroy();liquidGradients.clear();capGradients.clear()}};
   }
   window.PixiBottleRenderer={create,calculatePourTrajectory,calculateBottlePlacement,cubicPoint,createStreamCurve,streamCurveFromViews,visualBounds:SHAPE,neck:NECK,capGeometry:CAP,capColors:Object.freeze({...CAP_TINTS}),paintCap,bubbleCount:BUBBLES.length};
