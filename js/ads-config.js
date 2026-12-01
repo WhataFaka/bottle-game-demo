@@ -1,2 +1,2 @@
-// Create a Reward block on an AdsGram Test platform, then paste its Block ID here.
-window.GameAdsConfig={blockId:'62964',testMode:true};
+// AdsGram Reward production block.
+window.GameAdsConfig={blockId:'62978',testMode:false};

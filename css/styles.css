@@ -302,3 +302,4 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 }
 
 .level-card.free-level{grid-template-columns:1fr}.level-card.free-level .moves{display:none}
+.win-card #win-ad-button{width:100%;margin-top:10px}.win-ad-status{min-height:16px;margin:6px 0 0;color:#ffe8be;font-size:12px}

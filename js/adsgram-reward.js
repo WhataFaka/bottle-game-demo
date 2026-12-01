@@ -17,14 +17,14 @@
     }
     function finish(result,token){
       if(token.finished)return;token.finished=true;
-      if(result?.done===true){onReward();return}
-      if(result?.done===false){onClose();return}
-      onUnavailable();
+      if(result?.done===true){onReward(token.context);return}
+      if(result?.done===false){onClose(token.context);return}
+      onUnavailable(undefined,token.context);
     }
-    function play(){
+    function play(context){
       if(pending)return pending;
-      if(typeof config.blockId!=='string'||!config.blockId.trim()){onUnavailable('config');return Promise.resolve({status:'unconfigured'})}
-      onBusy(true);const token={finished:false};
+      if(typeof config.blockId!=='string'||!config.blockId.trim()){onUnavailable('config',context);return Promise.resolve({status:'unconfigured'})}
+      onBusy(true,context);const token={finished:false,context};
       pending=(async()=>{
         try{
           const sdk=await loadSdk();
@@ -33,12 +33,12 @@
           let result;
           try{result=await controller.show()}catch(error){
             if(error?.done===false){finish(error,token);return {status:'closed'}}
-            if(error?.state==='load'){onUnavailable(error);token.finished=true;return {status:'unavailable'}}
+            if(error?.state==='load'){onUnavailable(error,token.context);token.finished=true;return {status:'unavailable'}}
             finish(error,token);return {status:'closed'}
           }
           finish(result,token);return {status:result?.done===true?'rewarded':result?.done===false?'closed':'unavailable'};
-        }catch(error){if(!token.finished){token.finished=true;onUnavailable(error)}return {status:'unavailable',error}}
-      })().finally(()=>{pending=null;onBusy(false)});
+        }catch(error){if(!token.finished){token.finished=true;onUnavailable(error,token.context)}return {status:'unavailable',error}}
+      })().finally(()=>{pending=null;onBusy(false,token.context)});
       return pending;
     }
     return {play,get busy(){return Boolean(pending)}};

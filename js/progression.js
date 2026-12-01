@@ -1,12 +1,14 @@
 /* Versioned LocalStorage state with a safe migration from the original { level } save. */
 (() => {
-  const KEY='bottle-game-save', VERSION=6, SHUFFLE_COST=25, HINT_COST=10, DAILY_REWARD=15, MAX_LIVES=1, LIFE_INTERVAL=30*60*1000;
+  const KEY='bottle-game-save', VERSION=7, SHUFFLE_COST=25, HINT_COST=10, DAILY_REWARD=15, MAX_LIVES=1, LIFE_INTERVAL=30*60*1000;
   function normalize(value={}){
     const data=value&&typeof value==='object'?value:{};
     return {version:VERSION,level:Math.max(1,Number(data.level)||1),coins:Math.max(0,Number(data.coins)||0),
       clearedSpecials:Array.isArray(data.clearedSpecials)?[...new Set(data.clearedSpecials.filter(Number.isInteger))]:[],
       rewardedLevels:Array.isArray(data.rewardedLevels)?[...new Set(data.rewardedLevels.filter(Number.isInteger))]:[],
       countedWinAttempts:Array.isArray(data.countedWinAttempts)?[...new Set(data.countedWinAttempts.filter(value=>typeof value==='string'&&value))]:[],
+      coinAdVictoryCount:Math.max(0,Math.floor(Number(data.coinAdVictoryCount)||0)),
+      coinAdRewardedAttempts:Array.isArray(data.coinAdRewardedAttempts)?[...new Set(data.coinAdRewardedAttempts.filter(value=>typeof value==='string'&&value))]:[],
       freeHintsUsedLevels:Array.isArray(data.freeHintsUsedLevels)?[...new Set(data.freeHintsUsedLevels.filter(level=>Number.isInteger(level)&&level>0))]:[],
       stats:{totalMoves:Math.max(0,Number(data.stats?.totalMoves)||0),levelsWon:Math.max(0,Number(data.stats?.levelsWon)||0)},
       settings:{theme:typeof data.settings?.theme==='string'?data.settings.theme:'auto',animations:data.settings?.animations!==false,music:data.settings?.music===true,sfx:data.settings?.sfx!==false,volume:Number.isFinite(data.settings?.volume)?Math.max(0,Math.min(1,data.settings.volume)):.45},
@@ -48,8 +50,9 @@
         if(!Number.isFinite(price)||price<0||state.coins<price)return {ok:false,reason:'coins',coins:state.coins};
         state.coins-=price;persist();return {ok:true,free:false,coins:state.coins};
       },
-      rewardLevel(level,moves,special=false,reward=10,attemptId=state.attemptId){
-        if(!state.rewardedLevels.includes(level)){state.rewardedLevels.push(level);state.coins+=reward}
+      rewardLevel(level,moves,special=false,reward=10,attemptId=state.attemptId,countAdOffer=true){
+        const firstClear=!state.rewardedLevels.includes(level);
+        if(firstClear){state.rewardedLevels.push(level);state.coins+=reward;if(countAdOffer)state.coinAdVictoryCount++}
         if(special&&!state.clearedSpecials.includes(level))state.clearedSpecials.push(level);
         if(state.hiddenAttempt?.level===level)state.hiddenAttempt=null;
         if(state.activeAttempt?.level===level)state.activeAttempt=null;
@@ -89,6 +92,10 @@
       setAudio(settings){state.settings={...state.settings,...settings};persist()},
       useUndo(level,attempt){if(!Number.isInteger(level)||level<1||state.undoUsedLevels.includes(level))return false;if(attempt!==undefined)writeAttempt(attempt);state.undoUsedLevels.push(level);persist();return true},
       grantCoins(amount){if(Number.isFinite(amount)&&amount>0){state.coins+=Math.floor(amount);persist()}return state.coins},
+      grantCoinsOnce(amount,rewardAttemptId){
+        if(!Number.isFinite(amount)||amount<=0||typeof rewardAttemptId!=='string'||!rewardAttemptId||state.coinAdRewardedAttempts.includes(rewardAttemptId))return false;
+        state.coinAdRewardedAttempts.push(rewardAttemptId);state.coins+=Math.floor(amount);persist();return true;
+      },
       setLevel(level){if(Number.isInteger(level)&&level>0){state.level=level;persist()}return state.level}};
   }
   window.GameProgress={KEY,VERSION,SHUFFLE_COST,HINT_COST,DAILY_REWARD,MAX_LIVES,LIFE_INTERVAL,normalize,createStore};

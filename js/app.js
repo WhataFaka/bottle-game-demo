@@ -23,6 +23,13 @@
     onUnavailable(){$('life-ad-status').textContent='Реклама пока недоступна'},
     onClose(){$('life-ad-status').textContent='Реклама закрыта до конца. Жизнь не восстановлена.'}
   });
+  let winAdAttemptId=null,winAdOfferVisible=false;
+  const winAd=window.GameAdsGramReward.createReward({
+    onBusy(busy,rewardAttempt){const button=$('win-ad-button');button.disabled=busy;if(rewardAttempt===winAdAttemptId)button.textContent=busy?'Загрузка рекламы…':'Посмотреть рекламу · +15 монет'},
+    onReward(rewardAttempt){const credited=store.grantCoinsOnce(15,rewardAttempt);refreshSave();$('coin-count').textContent=save.coins;if(credited){if(rewardAttempt===winAdAttemptId){$('win-ad-button').hidden=true;$('win-ad-status').textContent=''}showToast('За рекламу начислено +15 монет')}},
+    onUnavailable(_error,rewardAttempt){if(rewardAttempt===winAdAttemptId)$('win-ad-status').textContent='Реклама пока недоступна'},
+    onClose(rewardAttempt){if(rewardAttempt===winAdAttemptId)$('win-ad-status').textContent='Просмотр закрыт раньше времени. Монеты не начислены.'}
+  });
 
   let hiddenState=null,seed=null,certifiedRoute=[];
   function activeAttempt({state=hiddenState,board=bottles,moveCount=moves,budget=remainingMoves,undo=history.at(-1)??null,solution=certifiedRoute}={}){
@@ -174,7 +181,7 @@
     if(levelResultShown||animating)return;
     if(solved(bottles,levelColors)){
       if(tutorialArmed&&level===4&&!tutorialUndoDone)return;
-      levelResultShown=true;const reward=challenge?.reward||10;if(!adminMode){store.rewardLevel(level,moves,Boolean(challenge?.special),reward,attemptId);if(level===1)analytics?.track('level_1_completed');if(level===5)analytics?.track('level_5_completed')}refreshSave();window.GameAudio?.cue('win',save.settings.sfx);$('coin-count').textContent=save.coins;$('win-moves').textContent=moves;$('win-reward').textContent=adminMode?'Тестовый уровень':`+${reward} монет`;$('win-modal').classList.toggle('special-win',Boolean(challenge?.special));$('win-modal').hidden=false;if(tutorialArmed)finishTutorial();return;
+      levelResultShown=true;const reward=challenge?.reward||10,firstClear=!adminMode&&!save.rewardedLevels.includes(level);if(!adminMode){store.rewardLevel(level,moves,Boolean(challenge?.special),reward,attemptId,!testLevel);if(level===1)analytics?.track('level_1_completed');if(level===5)analytics?.track('level_5_completed')}refreshSave();winAdAttemptId=attemptId;winAdOfferVisible=Boolean(firstClear&&!testLevel&&save.coinAdVictoryCount>0&&save.coinAdVictoryCount%2===0);const winAdButton=$('win-ad-button');winAdButton.hidden=!winAdOfferVisible;winAdButton.disabled=winAd.busy;winAdButton.textContent=winAd.busy?'Загрузка рекламы…':'Посмотреть рекламу · +15 монет';$('win-ad-status').textContent='';window.GameAudio?.cue('win',save.settings.sfx);$('coin-count').textContent=save.coins;$('win-moves').textContent=moves;$('win-reward').textContent=adminMode?'Тестовый уровень':`+${reward} монет`;$('win-modal').classList.toggle('special-win',Boolean(challenge?.special));$('win-modal').hidden=false;if(tutorialArmed)finishTutorial();return;
     }
     if(challenge?.mode==='time'&&timerDeadlineAt!=null&&Date.now()>=timerDeadlineAt){handleFailure('Время вышло');return}
     if(challenge?.mode==='moves'&&remainingMoves<=0)handleFailure('Лимит ходов исчерпан');else if(isDeadlocked(bottles,levelColors))handleFailure('Допустимых ходов больше нет');
@@ -305,6 +312,7 @@
   function restartLevel(){if(animating||save.lives===0)return;$('deadlock-modal').hidden=true;$('win-modal').hidden=true;startLevel(undefined,true);hintText.textContent='Создана новая раскладка'}
   $('hint-button').addEventListener('click',requestHint);
   $('next-button').addEventListener('click',()=>{level++;$('win-modal').hidden=true;startLevel(undefined,true)});
+  $('win-ad-button').addEventListener('click',()=>{if(winAdOfferVisible&&!$('win-ad-button').disabled)winAd.play(winAdAttemptId)});
   $('shuffle-button').addEventListener('click',()=>{if(save.coins<Progress.SHUFFLE_COST){showToast('Недостаточно монет');return}$('shuffle-confirm-cost').textContent=Progress.SHUFFLE_COST;$('shuffle-confirm').textContent=`Потратить ${Progress.SHUFFLE_COST} монет`;$('shuffle-modal').hidden=false});
   $('shuffle-confirm').addEventListener('click',doShuffle);$('shuffle-cancel').addEventListener('click',()=>$('shuffle-modal').hidden=true);
   $('deadlock-restart').addEventListener('click',restartLevel);
