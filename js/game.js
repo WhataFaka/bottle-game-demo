@@ -37,7 +37,7 @@
   // Reverse only exact maximal pours from a solved board; replaying the forward moves always solves it.
   function isSpecialLevel(level) { return level > 0 && level % 10 === 0; }
   function challengeMode(level){return level>0&&level%20===0?'time':isSpecialLevel(level)?'moves':'free'}
-  const TIMED_CHALLENGE_SECONDS=Object.freeze({20:120,40:120,60:120});
+  const TIMED_CHALLENGE_SECONDS=Object.freeze({20:90,40:120,60:120});
   function challengeTimeLimit(level){return TIMED_CHALLENGE_SECONDS[level]??120}
   function createLevel(level) { return createLevelDetails(level).bottles; }
   function getLevelProfile(level){
@@ -142,6 +142,37 @@
   function reversePour(board, from, to, amount){
     board[to].push(...board[from].splice(-amount));
   }
+  // Detect the easy strategy where a player chooses a color that is already exposed
+  // in all four layers, clears it, and then repeats. Branching checks every possible
+  // first color; removing a cleared top run also exposes the layers below it.
+  function hasGreedyColorOrder(board,colors){
+    const memo=new Set();let visits=0;
+    function search(state){
+      const key=JSON.stringify(state.map(bottle=>bottle.join(',')).sort());
+      if(memo.has(key))return false;
+      if(++visits>4096)return false;
+      memo.add(key);
+      let remaining=0;const topRuns=new Map();
+      for(const bottle of state){
+        if(!bottle.length||isCompleteBottle(bottle))continue;
+        const color=bottle.at(-1);let run=1;
+        while(run<bottle.length&&bottle[bottle.length-1-run]===color)run++;
+        topRuns.set(color,(topRuns.get(color)||0)+run);remaining+=bottle.length;
+      }
+      if(!remaining)return true;
+      for(const color of colors){
+        if(topRuns.get(color)!==CAPACITY)continue;
+        const next=state.map(bottle=>{
+          if(!bottle.length||isCompleteBottle(bottle)||bottle.at(-1)!==color)return bottle.slice();
+          let cut=bottle.length;while(cut>0&&bottle[cut-1]===color)cut--;
+          return bottle.slice(0,cut);
+        });
+        if(search(next))return true;
+      }
+      return false;
+    }
+    return search(board.map(bottle=>bottle.slice()));
+  }
   function createLevelDetails(level, options = {}) {
     if(level>=31)return createBalancedLevel(level,options);
     const special=isSpecialLevel(level), milestone=Math.floor(level/10);
@@ -171,7 +202,7 @@
     const maxReserved=Math.max(0,Math.min(special&&milestone===3?1:2,bottleCount-Math.ceil(colorCount*CAPACITY/3)));
     const reserved=varied?Math.floor(settings()*(maxReserved+1)):level<=5?1:0;
     const target=Math.min(230,Math.round((10+level*2.4+Math.sqrt(level)*4+(special?10+milestone*2:0))*profile.multiplier*(varied?.8+.4*settings():1)));
-    let bottles=null,solution=[],bestScore=-Infinity,easyCandidate=null,easyScore=-Infinity;
+    let bottles=null,solution=[],bestScore=-Infinity,easyCandidate=null,easyScore=-Infinity,greedyCandidate=null,greedyScore=-Infinity;
     // Restart short reverse walks so later levels do not stop at an easy local dead end.
     for(let attempt=0;attempt<(level<=5?64:24);attempt++){
       const candidate=solvedBoard.map(b=>b.slice()),rng=mulberry32(level<=5?seed+attempt*0x9e3779b9:(seed^Math.imul(level,0x27d4eb2d)^Math.imul(attempt+1,0x9e3779b9))>>>0),path=[];let previous='';
@@ -191,12 +222,16 @@
           score=path.length*0.04-quality.closable*300-quality.triples*24-Math.max(0,quality.pairs-1)*8-quality.freeingMoves*freeingPenalty-quality.hiddenDeficit*200;
         if(!candidate.some(isCompleteBottle)&&path.length>0&&certifies(candidate,path,colors)){
           const candidateEasyScore=path.length*0.04-quality.triples*24-Math.max(0,quality.pairs-1)*8-quality.hiddenDeficit*200;
-          if(rareEasyStart(level,seed)&&quality.closable===1&&quality.hiddenDeficit===0&&candidateEasyScore>easyScore){easyCandidate={bottles:candidate,solution:path};easyScore=candidateEasyScore}
+          const greedy=hasGreedyColorOrder(candidate,colors);
+          if(!greedy&&rareEasyStart(level,seed)&&quality.closable===1&&quality.hiddenDeficit===0&&candidateEasyScore>easyScore){easyCandidate={bottles:candidate,solution:path};easyScore=candidateEasyScore}
+          if(!greedy&&score>greedyScore){greedyCandidate={bottles:candidate,solution:path};greedyScore=score}
           if(!bottles||score>bestScore){bottles=candidate;solution=path;bestScore=score}
         }
-        if(solution.length>=target&&quality.closable===0&&quality.triples<=1&&quality.pairs<=3&&quality.freeingMoves===0)break;
+        if(solution.length>=target&&quality.closable===0&&quality.triples<=1&&quality.pairs<=3&&quality.freeingMoves===0&&greedyCandidate)break;
       }
     }
+    if(greedyCandidate){bottles=greedyCandidate.bottles;solution=greedyCandidate.solution}
+    else if(level>5&&(options.greedyRetries??0)<8)return createLevelDetails(level,{...options,seed:(seed+0x9e3779b9)>>>0,greedyRetries:(options.greedyRetries??0)+1});
     if(rareEasyStart(level,seed)&&easyCandidate){bottles=easyCandidate.bottles;solution=easyCandidate.solution}
     if(!bottles&&varied)return createLevelDetails(level,{...options,seed,fixedLayout:true});
     if(!bottles)throw new Error('Не удалось создать перемешанный решаемый уровень');
@@ -211,7 +246,7 @@
     {colors:[8,9,9,10],mix:22},
     {colors:[9,10,10,10],mix:30},
   ];
-  function createBalancedLevel(level,{seed=(level*9187+42),bottleCount,colors}={}){
+  function createBalancedLevel(level,{seed=(level*9187+42),bottleCount,colors,greedyRetries=0}={}){
     seed>>>=0;
     const special=isSpecialLevel(level),profile=getLevelProfile(level).kind,palette=paletteForLevel(level);
     const band=balanceBands[Math.min(balanceBands.length-1,Math.floor((level-31)/18))];
@@ -225,11 +260,10 @@
     const goal=Math.min((CAPACITY-1)*colorCount,band.mix+Math.floor(rng()*5)-2+(profile==='calm'?-1:0));
     const preferredEmpty=bottleCount>colorCount+2&&rng()<.65?2:1;
     const initial=[...colors.map(color=>Array(CAPACITY).fill(color)),...Array.from({length:bottleCount-colorCount},()=>[])];
-    let best=null,bestPlanned=null,easyCandidate=null,easyScore=Infinity;
+    let best=null,bestPlanned=null,easyCandidate=null,easyScore=Infinity,nonGreedyCandidate=null;
     const candidates=[];
     const preserveEasy=rareEasyStart(level,seed);
     for(let attempt=0;attempt<24;attempt++){
-      if(attempt===6&&candidates.some(candidate=>candidate.quickQuality?.freeingMoves===0)&&preferredEmpty===2)break;
       const random=mulberry32(levelSeed+Math.imul(attempt+1,0x6d2b79f5));
       const board=initial.map(bottle=>bottle.slice()),path=[];
       const seen=new Set([JSON.stringify(board)]);
@@ -256,7 +290,7 @@
         const baseScore=Math.min(mix,goal)*6-Math.max(0,empty-preferredEmpty)*3-(path.length-mix);
         const route=path.slice().reverse(),quick=startQuality(board,route),closurePenalty=preserveEasy
           ?(quick.closable===1?-24:quick.closable*300):quick.closable*300;
-        const quickScore=baseScore-closurePenalty-quick.triples*40-Math.max(0,quick.pairs-2)*10+random()*0.5;
+        const quickScore=baseScore-closurePenalty-quick.triples*72-Math.max(0,quick.pairs-2)*10+random()*0.5;
         const freeingPenalty=48;
         const candidate={bottles:board.map(bottle=>bottle.slice()),solution:route,baseScore,mix,empty,tie:random(),quickScore:quickScore-quick.freeingMoves*freeingPenalty,quickQuality:quick};
         if(quick.closable===0&&(!bestNoClose||quickScore>bestNoClose.quickScore))bestNoClose=candidate;
@@ -274,20 +308,23 @@
     }
     const candidatesToScore=candidates.sort((a,b)=>b.quickScore-a.quickScore||b.tie-a.tie);
     for(const attemptCandidate of candidatesToScore){
+      const greedy=hasGreedyColorOrder(attemptCandidate.bottles,colors);
       const quality=startQuality(attemptCandidate.bottles,attemptCandidate.solution,hiddenLayerPlan(level,seed));
-      const score=attemptCandidate.baseScore-quality.closable*300-quality.triples*40-quality.freeingMoves*300
+      const score=attemptCandidate.baseScore-quality.closable*300-quality.triples*72-quality.freeingMoves*300
         -Math.max(0,quality.pairs-2)*10-quality.hiddenDeficit*200+attemptCandidate.tie*12
         +layoutVariation(attemptCandidate.bottles,colors,levelSeed);
       const candidate={bottles:attemptCandidate.bottles,solution:attemptCandidate.solution,score,hiddenDeficit:quality.hiddenDeficit};
       if(!best||score>best.score)best=candidate;
       if(quality.freeingMoves===0&&quality.hiddenDeficit===0&&(!bestPlanned||score>bestPlanned.score))bestPlanned=candidate;
+      if(!greedy&&quality.hiddenDeficit===0&&(!nonGreedyCandidate||score>nonGreedyCandidate.score))nonGreedyCandidate=candidate;
       if(preserveEasy&&quality.closable===1&&quality.hiddenDeficit===0&&attemptCandidate.mix>=goal
         &&attemptCandidate.empty<=preferredEmpty&&attemptCandidate.solution.length<=attemptCandidate.mix+4){
         const easyValue=quality.triples*40+Math.max(0,quality.pairs-2)*10+attemptCandidate.solution.length-attemptCandidate.mix;
         if(certifies(candidate.bottles,candidate.solution,colors)&&easyValue<easyScore){easyCandidate=candidate;easyScore=easyValue}
       }
     }
-    const {bottles,solution}=easyCandidate??bestPlanned??best??balancedFallback(initial,colorCount);
+    const {bottles,solution}=nonGreedyCandidate??easyCandidate??bestPlanned??best??balancedFallback(initial,colorCount);
+    if(!nonGreedyCandidate&&greedyRetries<8)return createBalancedLevel(level,{seed:(seed+0x9e3779b9)>>>0,bottleCount,colors,greedyRetries:greedyRetries+1});
     if(!certifies(bottles,solution,colors))throw new Error('Не удалось создать перемешанный решаемый уровень');
     return {seed,bottles,solution,colors,colorCount,bottleCount,special,profile,challenge:createChallenge(level,solution.length,bottleCount,profile)};
   }
@@ -369,5 +406,5 @@
     let amount=0;while(source.length&&source[source.length-1]===color&&target.length<CAPACITY){target.push(source.pop());amount++}
     return {ok:true,amount,color,won:solved(bottles,expectedColors)};
   }
-  window.WaterSort={CAPACITY,POUR_TIMING,PALETTE,LATE_PALETTE,paletteForLevel,solved,legalMoves,findTutorialMove,createLevel,createLevelDetails,newLevelDetails,createChallenge,challengeMode,challengeTimeLimit,getLevelProfile,reshuffle,isDeadlocked,isSpecialLevel,pour,isCompleteBottle,pourAnimationDuration};
+  window.WaterSort={CAPACITY,POUR_TIMING,PALETTE,LATE_PALETTE,paletteForLevel,solved,legalMoves,findTutorialMove,createLevel,createLevelDetails,newLevelDetails,createChallenge,challengeMode,challengeTimeLimit,getLevelProfile,reshuffle,isDeadlocked,isSpecialLevel,hasGreedyColorOrder,pour,isCompleteBottle,pourAnimationDuration};
 })();

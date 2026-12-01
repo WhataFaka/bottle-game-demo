@@ -1,11 +1,16 @@
 (() => {
   const {CAPACITY,POUR_TIMING,createLevelDetails,newLevelDetails,pour,legalMoves,findTutorialMove,isCompleteBottle,isDeadlocked,pourAnimationDuration,solved}=window.WaterSort;
   const Progress=window.GameProgress,Hidden=window.GameHiddenColors,Attempts=window.GameLevelAttempt,LevelTimer=window.GameLevelTimer,HintAccess=window.GameHintAccess,PourCoordinator=window.PourCoordinator,$=id=>document.getElementById(id);
-  const requestedTestLevel=new URLSearchParams(location.search).get('testLevel')??(window.Telegram?.WebApp?.initDataUnsafe?.start_param==='test_level_20'?'20':'');
-  const testLevel=[6,10,20].includes(Number(requestedTestLevel))?Number(requestedTestLevel):0,testProgressKey=`bottle-game-test-save-level${testLevel}`;
+  const testParams=new URLSearchParams(location.search),startTest=/^test_level_(6|10|20|23)(?:_seed_(\d+))?$/.exec(window.Telegram?.WebApp?.initDataUnsafe?.start_param||'');
+  const requestedTestLevel=testParams.get('testLevel')??startTest?.[1]??'',requestedTestSeed=testParams.get('testSeed')??startTest?.[2]??'';
+  const testLevel=[6,10,20,23].includes(Number(requestedTestLevel))?Number(requestedTestLevel):0;
+  const parsedTestSeed=/^\d+$/.test(requestedTestSeed)?Number(requestedTestSeed):null;
+  const testSeed=Number.isInteger(parsedTestSeed)&&parsedTestSeed>=0&&parsedTestSeed<=0xffffffff?parsedTestSeed:null;
+  const testProgressKey=`bottle-game-test-save-level${testLevel}${testSeed===null?'':`-seed${testSeed}`}`;
   const testProgress=testLevel?{getItem(){let value=localStorage.getItem(testProgressKey);if(!value){value=JSON.stringify({level:testLevel,lives:1});localStorage.setItem(testProgressKey,value)}return value},setItem(_key,value){localStorage.setItem(testProgressKey,value)}}:undefined;
   let store=Progress.createStore(testProgress);
   const telegramApp=window.Telegram?.WebApp,isTelegramMiniApp=Boolean(telegramApp&&telegramApp.platform&&telegramApp.platform!=='unknown'&&telegramApp.version!=='0.0');
+  const analytics=window.GameAnalytics?.create();analytics?.track('app_open');
   const adminApi=path=>new URL(`api/admin/${path}`,document.baseURI);
   const board=$('board'),hintText=$('board-hint'),themes=window.GameThemes.catalog,themeNames=Object.keys(themes),themePreferences=['auto',...themeNames];
   const motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -28,7 +33,7 @@
     clearHint();
     const stored=store.data;
     const restored=resume?Attempts.restore(stored.activeAttempt??stored.hiddenAttempt,level,stored.attemptId):null;
-    const layout=restored??data??newLevelDetails(level,initial);
+    const layout=restored??data??(testLevel===level&&testSeed!==null?createLevelDetails(level,{seed:testSeed}):newLevelDetails(level,initial));
     pixiRenderer?.stop();
     attemptId=newAttempt&&!restored?store.beginAttempt():stored.attemptId;
     initial=(restored?.initial??layout.bottles).map(bottle=>bottle.slice());levelColors=layout.colors.slice();challenge=layout.challenge;
@@ -141,7 +146,7 @@
     }
     bottles=next;moves++;remainingMoves--;if(timedFinal)timedWinPending=true;
     if(certifiedRoute.length){const [plannedFrom,plannedTo]=certifiedRoute[0];if(plannedFrom===from&&plannedTo===index)certifiedRoute.shift();else certifiedRoute=[]}
-    if(!adminMode){store.recordMove(activeAttempt())}else store.setActiveAttempt(activeAttempt());
+    if(!adminMode){store.recordMove(activeAttempt());analytics?.track('first_pour')}else store.setActiveAttempt(activeAttempt());
     selected=null;animating=true;tutorialMoveDone=true;
     if(tutorialArmed){clearTutorialTargets();if(level===4)$('undo-button').classList.add('tutorial-target')}
     hintText.textContent=`Перелито: ${result.amount}`;window.GameAudio?.cue('pour',save.settings.sfx);render();runPour(flow);
@@ -169,7 +174,7 @@
     if(levelResultShown||animating)return;
     if(solved(bottles,levelColors)){
       if(tutorialArmed&&level===4&&!tutorialUndoDone)return;
-      levelResultShown=true;const reward=challenge?.reward||10;if(!adminMode){store.rewardLevel(level,moves,Boolean(challenge?.special),reward,attemptId)}refreshSave();window.GameAudio?.cue('win',save.settings.sfx);$('coin-count').textContent=save.coins;$('win-moves').textContent=moves;$('win-reward').textContent=adminMode?'Тестовый уровень':`+${reward} монет`;$('win-modal').classList.toggle('special-win',Boolean(challenge?.special));$('win-modal').hidden=false;if(tutorialArmed)finishTutorial();return;
+      levelResultShown=true;const reward=challenge?.reward||10;if(!adminMode){store.rewardLevel(level,moves,Boolean(challenge?.special),reward,attemptId);if(level===1)analytics?.track('level_1_completed');if(level===5)analytics?.track('level_5_completed')}refreshSave();window.GameAudio?.cue('win',save.settings.sfx);$('coin-count').textContent=save.coins;$('win-moves').textContent=moves;$('win-reward').textContent=adminMode?'Тестовый уровень':`+${reward} монет`;$('win-modal').classList.toggle('special-win',Boolean(challenge?.special));$('win-modal').hidden=false;if(tutorialArmed)finishTutorial();return;
     }
     if(challenge?.mode==='time'&&timerDeadlineAt!=null&&Date.now()>=timerDeadlineAt){handleFailure('Время вышло');return}
     if(challenge?.mode==='moves'&&remainingMoves<=0)handleFailure('Лимит ходов исчерпан');else if(isDeadlocked(bottles,levelColors))handleFailure('Допустимых ходов больше нет');
