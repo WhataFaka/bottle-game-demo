@@ -3,8 +3,6 @@
   const Progress=window.GameProgress,Hidden=window.GameHiddenColors,Attempts=window.GameLevelAttempt,LevelTimer=window.GameLevelTimer,HintAccess=window.GameHintAccess,PourCoordinator=window.PourCoordinator,$=id=>document.getElementById(id);
   const requestedTestLevel=new URLSearchParams(location.search).get('testLevel')??(window.Telegram?.WebApp?.initDataUnsafe?.start_param==='test_level_20'?'20':'');
   const testLevel=[6,10,20].includes(Number(requestedTestLevel))?Number(requestedTestLevel):0,testProgressKey=`bottle-game-test-save-level${testLevel}`;
-  const testParams=new URLSearchParams(location.search);
-  if(testLevel&&testParams.get('resetTest')==='1'){try{localStorage.removeItem(testProgressKey)}catch{}testParams.delete('resetTest');history.replaceState(null,'',`${location.pathname}${testParams.size?`?${testParams}`:''}${location.hash}`)}
   const testProgress=testLevel?{getItem(){let value=localStorage.getItem(testProgressKey);if(!value){value=JSON.stringify({level:testLevel,lives:1});localStorage.setItem(testProgressKey,value)}return value},setItem(_key,value){localStorage.setItem(testProgressKey,value)}}:undefined;
   let store=Progress.createStore(testProgress);
   const telegramApp=window.Telegram?.WebApp,isTelegramMiniApp=Boolean(telegramApp&&telegramApp.platform&&telegramApp.platform!=='unknown'&&telegramApp.version!=='0.0');
