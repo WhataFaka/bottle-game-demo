@@ -1,6 +1,6 @@
 /* Versioned LocalStorage state with a safe migration from the original { level } save. */
 (() => {
-  const KEY='bottle-game-save', VERSION=5, SHUFFLE_COST=25, HINT_COST=10, DAILY_REWARD=15, MAX_LIVES=3, LIFE_INTERVAL=30*60*1000;
+  const KEY='bottle-game-save', VERSION=6, SHUFFLE_COST=25, HINT_COST=10, DAILY_REWARD=15, MAX_LIVES=1, LIFE_INTERVAL=30*60*1000;
   function normalize(value={}){
     const data=value&&typeof value==='object'?value:{};
     return {version:VERSION,level:Math.max(1,Number(data.level)||1),coins:Math.max(0,Number(data.coins)||0),
@@ -74,6 +74,12 @@
         if(state.lives===MAX_LIVES&&state.nextLifeAt!==null){state.pausedLifeMs=Math.max(0,state.nextLifeAt-date.getTime());state.nextLifeAt=null}
         persist();return {claimed:true,lives:state.lives};
       },
+      grantLives(amount,now=clock()){
+        syncLives(now);const before=state.lives;
+        if(Number.isFinite(amount)&&amount>0)state.lives=Math.min(MAX_LIVES,state.lives+Math.floor(amount));
+        if(before<MAX_LIVES&&state.lives===MAX_LIVES&&state.nextLifeAt!==null){const time=now instanceof Date?now.getTime():Number(now);state.pausedLifeMs=Math.max(0,state.nextLifeAt-time);state.nextLifeAt=null}
+        if(state.lives!==before)persist();return state.lives;
+      },
       lifeTimeRemaining(now=clock()){
         syncLives(now);if(state.lives>=MAX_LIVES||state.nextLifeAt===null)return 0;
         const time=now instanceof Date?now.getTime():Number(now);return Math.max(0,state.nextLifeAt-time);
@@ -83,7 +89,6 @@
       setAudio(settings){state.settings={...state.settings,...settings};persist()},
       useUndo(level,attempt){if(!Number.isInteger(level)||level<1||state.undoUsedLevels.includes(level))return false;if(attempt!==undefined)writeAttempt(attempt);state.undoUsedLevels.push(level);persist();return true},
       grantCoins(amount){if(Number.isFinite(amount)&&amount>0){state.coins+=Math.floor(amount);persist()}return state.coins},
-      grantLives(amount){if(Number.isFinite(amount)&&amount>0){state.lives=Math.min(MAX_LIVES,state.lives+Math.floor(amount));persist()}return state.lives},
       setLevel(level){if(Number.isInteger(level)&&level>0){state.level=level;persist()}return state.level}};
   }
   window.GameProgress={KEY,VERSION,SHUFFLE_COST,HINT_COST,DAILY_REWARD,MAX_LIVES,LIFE_INTERVAL,normalize,createStore};
