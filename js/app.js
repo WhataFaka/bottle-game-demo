@@ -1,13 +1,17 @@
 (() => {
   const {CAPACITY,POUR_TIMING,createLevelDetails,newLevelDetails,pour,legalMoves,findTutorialMove,isCompleteBottle,isDeadlocked,pourAnimationDuration,solved}=window.WaterSort;
-  const Progress=window.GameProgress,Hidden=window.GameHiddenColors,Attempts=window.GameLevelAttempt,HintAccess=window.GameHintAccess,PourCoordinator=window.PourCoordinator,$=id=>document.getElementById(id);let store=Progress.createStore();
+  const Progress=window.GameProgress,Hidden=window.GameHiddenColors,Attempts=window.GameLevelAttempt,LevelTimer=window.GameLevelTimer,HintAccess=window.GameHintAccess,PourCoordinator=window.PourCoordinator,$=id=>document.getElementById(id);
+  const requestedTestLevel=new URLSearchParams(location.search).get('testLevel')??(window.Telegram?.WebApp?.initDataUnsafe?.start_param==='test_level_20'?'20':'');
+  const testLevel=[6,10,20].includes(Number(requestedTestLevel))?Number(requestedTestLevel):0,testProgressKey=`bottle-game-test-save-level${testLevel}`;
+  const testProgress=testLevel?{getItem(){let value=localStorage.getItem(testProgressKey);if(!value){value=JSON.stringify({level:testLevel,lives:1});localStorage.setItem(testProgressKey,value)}return value},setItem(_key,value){localStorage.setItem(testProgressKey,value)}}:undefined;
+  let store=Progress.createStore(testProgress);
   const telegramApp=window.Telegram?.WebApp,isTelegramMiniApp=Boolean(telegramApp&&telegramApp.platform&&telegramApp.platform!=='unknown'&&telegramApp.version!=='0.0');
   const adminApi=path=>new URL(`api/admin/${path}`,document.baseURI);
   const board=$('board'),hintText=$('board-hint'),themes=window.GameThemes.catalog,themeNames=Object.keys(themes),themePreferences=['auto',...themeNames];
   const motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');
   let pixiRenderer=null,pixiLoading=false;
   const pourCoordinator=PourCoordinator.create(),activePours=pourCoordinator.flows,reservedBottles=pourCoordinator.reserved,hintAccess=HintAccess.create();
-  let save=store.data,level=save.level,moves=0,bottles=[],initial=[],levelColors=[],selected=null,history=[],toastTimer,animating=false,challenge=null,remainingMoves=0,themeIndex=Math.max(0,themeNames.indexOf(window.GameThemes.resolve(save.settings.theme))),attemptId=save.attemptId,lastRenderedLives=save.lives,nextPourId=0,failureHandled=false,levelResultShown=false,adminMode=false,adminMaxLevel=0,tutorialArmed=false,tutorialMoveDone=false,tutorialHintUsed=false,tutorialUndoDone=false,adminClicks=0,gameStarted=false,hintWorker=null,hintTimer=null,hintRevision=0,hintPending=false,hintVisual=null;
+  let save=store.data,level=save.level,moves=0,bottles=[],initial=[],levelColors=[],selected=null,history=[],toastTimer,animating=false,challenge=null,remainingMoves=0,timerDeadlineAt=null,timedWinPending=false,themeIndex=Math.max(0,themeNames.indexOf(window.GameThemes.resolve(save.settings.theme))),attemptId=save.attemptId,lastRenderedLives=save.lives,nextPourId=0,failureHandled=false,levelResultShown=false,adminMode=false,adminMaxLevel=0,tutorialArmed=false,tutorialMoveDone=false,tutorialHintUsed=false,tutorialUndoDone=false,adminClicks=0,gameStarted=false,hintWorker=null,hintTimer=null,hintRevision=0,hintPending=false,hintVisual=null;
   const lifeAd=window.GameAdsGramReward.createReward({
     onBusy(busy){const button=$('life-empty-ad');button.disabled=busy;$('life-empty-ad-label').textContent=busy?'Загрузка рекламы…':'Посмотреть рекламу';$('life-ad-status').textContent=busy?'Подготовка рекламы…':''},
     onReward(){const before=save.lives;store.grantLives(1,new Date());refreshSave();if(save.lives>before){renderLives('restored');$('life-empty-modal').hidden=true;$('life-ad-status').textContent='';showToast('Жизнь восстановлена за рекламу');if(before===0)showDeadlock('Жизнь восстановлена · начни уровень заново')}render()},
@@ -18,7 +22,7 @@
   let hiddenState=null,seed=null,certifiedRoute=[];
   function activeAttempt({state=hiddenState,board=bottles,moveCount=moves,budget=remainingMoves,undo=history.at(-1)??null,solution=certifiedRoute}={}){
     return {version:1,level,seed,attemptId,state:Hidden.snapshot(state),bottles:board.map(bottle=>bottle.slice()),
-      initial:initial.map(bottle=>bottle.slice()),colors:levelColors.slice(),challenge:{...challenge},moves:moveCount,remainingMoves:budget,undo,solution:solution.map(move=>move.slice())};
+      initial:initial.map(bottle=>bottle.slice()),colors:levelColors.slice(),challenge:{...challenge},moves:moveCount,remainingMoves:budget,...(timerDeadlineAt==null?{}:{timerEndsAt:timerDeadlineAt}),undo,solution:solution.map(move=>move.slice())};
   }
   function startLevel(data,newAttempt=false,{resume=false}={}){
     clearHint();
@@ -31,13 +35,14 @@
     bottles=layout.bottles.map(bottle=>bottle.slice());seed=layout.seed??null;
     hiddenState=restored?restored.state:Hidden.createForLevel(bottles,level,levelColors,{seed,solution:layout.solution,capacity:CAPACITY});
     certifiedRoute=(restored?.solution??layout.solution??[]).map(move=>move.slice());
-    moves=restored?.moves??0;remainingMoves=restored?.remainingMoves??challenge?.moveLimit??0;
+    moves=restored?.moves??0;remainingMoves=restored?.remainingMoves??challenge?.moveLimit??0;timerDeadlineAt=restored?.timerEndsAt??null;timedWinPending=false;
     history=restored?.undo?[restored.undo]:[];
     selected=null;pourCoordinator.clear();animating=false;failureHandled=false;levelResultShown=false;
     store.setActiveAttempt(activeAttempt());
     render();
     hintText.textContent='Выбери бутылочку, чтобы начать';
     if(gameStarted&&!adminMode&&level<=5)showTutorial(level);
+    showTimedIntroIfNeeded();
   }
   function setTheme(preference){
     const appliedTheme=window.GameThemes.apply(preference);store.setTheme(preference);themeIndex=themeNames.indexOf(appliedTheme);refreshSave();syncThemeIcons(appliedTheme);updateDailyLifeButton();
@@ -81,7 +86,10 @@
     slot.disabled=!pixiRenderer||pixiLoading||reservedBottles.has(index)||complete||(!adminMode&&save.lives===0);slot.style.setProperty('--i',index);
   }
   function render(){
-    refreshSave();$('level-value').textContent=level;$('moves-value').textContent=challenge?remainingMoves:moves;$('coin-count').textContent=save.coins;
+    refreshSave();$('level-value').textContent=level;
+    const mode=challenge?.mode??(challenge?.special?'moves':'free'),card=$('level-card');card.classList.toggle('free-level',mode==='free');
+    $('moves').hidden=mode==='free';$('moves-label').textContent=mode==='time'?'Время':'Ходов осталось';
+    $('moves-value').textContent=mode==='time'?formatTime(timerDeadlineAt==null?(challenge.timeLimitSeconds||120)*1000:LevelTimer.remaining(timerDeadlineAt)):remainingMoves;$('coin-count').textContent=save.coins;
     const hiddenLayers=Hidden.visible(hiddenState);
     const hasCover=bottle=>bottle?.some(layer=>layer.hidden);
     $('hidden-note').hidden=!(hiddenLayers.some(hasCover)||[...activePours.values()].some(flow=>hasCover(flow.hiddenSourceStart)||hasCover(flow.hiddenTargetStart)));
@@ -105,8 +113,11 @@
   let boardResizeFrame=0;window.addEventListener('resize',()=>{if(boardResizeFrame)return;boardResizeFrame=requestAnimationFrame(()=>{boardResizeFrame=0;render()})});
   function tap(index){
     if(!pixiRenderer){showRendererStatus('Графика игры ещё не готова. Нажмите «Повторить загрузку».',true);return}
-    if(!adminMode&&save.lives===0)return;
-    if(remainingMoves<=0){showToast('Ходы закончились');return}
+    if(!adminMode&&save.lives===0||failureHandled)return;
+    const mode=challenge?.mode??(challenge?.special?'moves':'free');
+    if(mode==='time'&&timerDeadlineAt==null){$('timed-intro-modal').hidden=false;return}
+    if(mode==='time'&&LevelTimer.expired(timerDeadlineAt)){syncChallengeTimer();return}
+    if(mode==='moves'&&remainingMoves<=0){showToast('Ходы закончились');return}
     if(reservedBottles.has(index)){showToast('Эта бутылочка сейчас участвует в переливании');return}
     clearHint();
     if(tutorialArmed&&level===5&&!tutorialHintUsed){showToast('Сначала нажми «Подсказка»');return}
@@ -117,6 +128,9 @@
     if(tutorialArmed&&!tutorialMoveDone&&((level===2&&!(bottles[index].length>0&&bottles[index].at(-1)===bottles[from].at(-1)))||(level===3&&bottles[index].length>0))){showToast(level===2?'Выбери бутылочку с таким же цветом':'Для этого задания выбери пустую бутылочку');return}
     const before=bottles.map(b=>b.slice()),next=bottles.map(b=>b.slice()),result=pour(next,selected,index,levelColors);
     if(!result.ok){showToast(result.reason);selected=index;bottles[index].length?hintText.textContent='Теперь выбери, куда перелить':hintText.textContent='Выбери пустую бутылочку или такой же цвет';render();return}
+    const acceptedAt=Date.now();
+    if(mode==='time'&&LevelTimer.expired(timerDeadlineAt,acceptedAt)){handleFailure('Время вышло');selected=null;return}
+    const timedFinal=mode==='time'&&solved(next,levelColors)&&LevelTimer.acceptedBeforeDeadline(timerDeadlineAt,acceptedAt);
     const flow={id:++nextPourId,from,to:index,sourceStart:bottles[from].slice(),targetStart:bottles[index].slice(),sourceAfter:next[from].slice(),targetAfter:next[index].slice(),amount:result.amount,color:result.color,next,phase:'prepare'};
     if(!pourCoordinator.reserve(flow)){showToast('Одна из бутылочек занята');return}
     history.push({bottles:before,hidden:Hidden.snapshot(hiddenState),solution:certifiedRoute.map(move=>move.slice())});
@@ -125,9 +139,9 @@
       flow.hiddenSourceStart=visible[from];flow.hiddenTargetStart=visible[index];
       Hidden.transfer(hiddenState,from,index,result.amount,CAPACITY);
     }
-    bottles=next;moves++;remainingMoves--;
+    bottles=next;moves++;remainingMoves--;if(timedFinal)timedWinPending=true;
     if(certifiedRoute.length){const [plannedFrom,plannedTo]=certifiedRoute[0];if(plannedFrom===from&&plannedTo===index)certifiedRoute.shift();else certifiedRoute=[]}
-    if(!adminMode){store.recordMove(activeAttempt());}else store.setActiveAttempt(activeAttempt());
+    if(!adminMode){store.recordMove(activeAttempt())}else store.setActiveAttempt(activeAttempt());
     selected=null;animating=true;tutorialMoveDone=true;
     if(tutorialArmed){clearTutorialTargets();if(level===4)$('undo-button').classList.add('tutorial-target')}
     hintText.textContent=`Перелито: ${result.amount}`;window.GameAudio?.cue('pour',save.settings.sfx);render();runPour(flow);
@@ -155,9 +169,10 @@
     if(levelResultShown||animating)return;
     if(solved(bottles,levelColors)){
       if(tutorialArmed&&level===4&&!tutorialUndoDone)return;
-      levelResultShown=true;const reward=challenge?.reward||10;if(!adminMode){store.rewardLevel(level,moves,Boolean(challenge?.special),reward,attemptId);}refreshSave();window.GameAudio?.cue('win',save.settings.sfx);$('coin-count').textContent=save.coins;$('win-moves').textContent=moves;$('win-reward').textContent=adminMode?'Тестовый уровень':`+${reward} монет`;$('win-modal').classList.toggle('special-win',Boolean(challenge?.special));$('win-modal').hidden=false;if(tutorialArmed)finishTutorial();return;
+      levelResultShown=true;const reward=challenge?.reward||10;if(!adminMode){store.rewardLevel(level,moves,Boolean(challenge?.special),reward,attemptId)}refreshSave();window.GameAudio?.cue('win',save.settings.sfx);$('coin-count').textContent=save.coins;$('win-moves').textContent=moves;$('win-reward').textContent=adminMode?'Тестовый уровень':`+${reward} монет`;$('win-modal').classList.toggle('special-win',Boolean(challenge?.special));$('win-modal').hidden=false;if(tutorialArmed)finishTutorial();return;
     }
-    if(remainingMoves<=0)handleFailure('Лимит ходов исчерпан');else if(isDeadlocked(bottles,levelColors))handleFailure('Допустимых ходов больше нет');
+    if(challenge?.mode==='time'&&timerDeadlineAt!=null&&Date.now()>=timerDeadlineAt){handleFailure('Время вышло');return}
+    if(challenge?.mode==='moves'&&remainingMoves<=0)handleFailure('Лимит ходов исчерпан');else if(isDeadlocked(bottles,levelColors))handleFailure('Допустимых ходов больше нет');
   }
   function showToast(message){const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),1700)}
   function localDay(){const date=new Date();return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`}
@@ -172,6 +187,25 @@
     meter.setAttribute('aria-label',`Жизней: ${save.lives} из ${Progress.MAX_LIVES}`);lastRenderedLives=save.lives;
   }
   function formatTime(milliseconds){const seconds=Math.max(0,Math.ceil(milliseconds/1000));return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`}
+  function showTimedIntroIfNeeded(){
+    if(!gameStarted||challenge?.mode!=='time'||timerDeadlineAt!=null||levelResultShown||failureHandled)return;
+    $('timed-intro-level').textContent=`УРОВЕНЬ ${level}`;
+    $('timed-intro-copy').textContent=`Собери все цвета за ${formatTime((challenge.timeLimitSeconds||120)*1000)}. Отсчёт начнётся, когда поле готово к первому ходу.`;
+    $('timed-intro-modal').hidden=false;
+  }
+  function beginTimedAttempt(){
+    if(challenge?.mode!=='time'||timerDeadlineAt!=null)return;
+    timerDeadlineAt=LevelTimer.createDeadline(Date.now(),challenge.timeLimitSeconds||120);
+    store.setActiveAttempt(activeAttempt());$('timed-intro-modal').hidden=true;render();
+  }
+  function syncChallengeTimer(){
+    if(challenge?.mode!=='time'||timerDeadlineAt==null||failureHandled||levelResultShown)return;
+    $('moves-value').textContent=formatTime(LevelTimer.remaining(timerDeadlineAt));
+    if(LevelTimer.expired(timerDeadlineAt)&&!timedWinPending&&!animating)handleFailure('Время вышло');
+  }
+  $('timed-start-button').addEventListener('click',beginTimedAttempt);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){syncLifeRecovery();syncChallengeTimer()}});
+  window.addEventListener('pagehide',()=>{if(challenge?.mode==='time'&&timerDeadlineAt!=null)store.setActiveAttempt(activeAttempt())});
   function updateLifeTimer(){
     const remaining=store.lifeTimeRemaining(Date.now()),visible=save.lives<Progress.MAX_LIVES;
     $('life-timer').hidden=!visible;$('life-empty-timer').textContent=formatTime(remaining);
@@ -302,7 +336,7 @@
     if(gameStarted)return;
     gameStarted=true;
     const next=adminMode?level:store.data.level;
-    if(level===next&&initial.length){render();if(level<=5&&!adminMode&&!tutorialArmed&&!moves)showTutorial(level);resolveLevelOutcome();return}
+    if(level===next&&initial.length){render();if(level<=5&&!adminMode&&!tutorialArmed&&!moves)showTutorial(level);showTimedIntroIfNeeded();resolveLevelOutcome();return}
     level=next;startLevel(undefined,true,{resume:true});
   });
   $('return-game-button').addEventListener('click',()=>{$('menu-screen').hidden=true;syncTelegramBackButton()});
@@ -338,7 +372,7 @@
   $('admin-exit').addEventListener('click',async()=>{try{await fetch(adminApi('logout'),{method:'POST',credentials:'same-origin'})}catch{}if(adminMode){store=window.normalProgressStore;delete window.normalProgressStore;adminMode=false;gameStarted=false;save=store.data;level=save.level;setTheme(save.settings.theme);setAnimations(save.settings.animations);window.GameAudio?.setMusic(save.settings.music,save.settings.volume);window.GameAudio?.setVolume(save.settings.volume);startLevel(undefined,false,{resume:true})} $('admin-modal').hidden=true;$('menu-screen').hidden=false;render();syncTelegramBackButton()});
   window.addEventListener('beforeunload',()=>{if(adminMode){store=window.normalProgressStore}});
   const initialTheme=themePreferences.includes(save.settings.theme)?save.settings.theme:'auto';setTheme(initialTheme);setAnimations(save.settings.animations);window.GameAudio?.setMusic(save.settings.music,save.settings.volume);window.GameAudio?.setVolume(save.settings.volume);startLevel(undefined,true,{resume:true});renderLives();
-  $('menu-screen').hidden=false;setInterval(syncLifeRecovery,1000);initializeRenderer();
+  $('menu-screen').hidden=false;setInterval(syncLifeRecovery,1000);setInterval(syncChallengeTimer,200);initializeRenderer();
   if(isTelegramMiniApp){
     telegramApp?.BackButton?.onClick(returnToMenu);
     telegramApp?.onEvent?.('viewportChanged',syncTelegramViewport);

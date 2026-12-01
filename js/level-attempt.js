@@ -14,10 +14,14 @@
     const colors=legacy?[...new Set(value.initial.flat())]:value.colors;
     if(!Array.isArray(colors)||colors.length<2||new Set(colors).size!==colors.length||
       colors.some(color=>!Game.paletteForLevel(level).includes(color)))return null;
-    const challenge=value.challenge;
-    if(!Number.isInteger(challenge?.moveLimit)||challenge.moveLimit<=0||
+    const savedChallenge=value.challenge;
+    if(!Number.isInteger(savedChallenge?.moveLimit)||savedChallenge.moveLimit<=0||
       !Number.isInteger(value.moves)||value.moves<0||!Number.isInteger(value.remainingMoves)||value.remainingMoves<0||
-      value.moves+value.remainingMoves!==challenge.moveLimit)return null;
+      value.moves+value.remainingMoves!==savedChallenge.moveLimit)return null;
+    const challenge={...savedChallenge,mode:savedChallenge.mode??(Game.isSpecialLevel(level)?'moves':'free')};
+    if(!['free','moves','time'].includes(challenge.mode)||
+      challenge.mode==='time'&&(!Number.isInteger(challenge.timeLimitSeconds)||challenge.timeLimitSeconds<1)||
+      value.timerEndsAt!=null&&(!Number.isInteger(value.timerEndsAt)||value.timerEndsAt<0))return null;
 
     function validBoard(board){
       if(!Array.isArray(board)||board.length!==value.initial.length||
@@ -58,7 +62,7 @@
     }
     if(!validRoute||!Game.solved(routeBoard,colors))remainingSolution=[];
     return clone({version:1,seed,level,attemptId,initial:value.initial,bottles:board,colors,challenge,
-      state,moves:value.moves,remainingMoves:value.remainingMoves,undo:previous,...(hasSolution?{solution:remainingSolution}:{})});
+      state,moves:value.moves,remainingMoves:value.remainingMoves,...(value.timerEndsAt==null?{}:{timerEndsAt:value.timerEndsAt}),undo:previous,...(hasSolution?{solution:remainingSolution}:{})});
   }
   window.GameLevelAttempt={restore};
 })();

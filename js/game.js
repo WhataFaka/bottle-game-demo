@@ -36,6 +36,9 @@
   function isCompleteBottle(bottle) { return bottle.length===CAPACITY && bottle.every(color=>color===bottle[0]); }
   // Reverse only exact maximal pours from a solved board; replaying the forward moves always solves it.
   function isSpecialLevel(level) { return level > 0 && level % 10 === 0; }
+  function challengeMode(level){return level>0&&level%20===0?'time':isSpecialLevel(level)?'moves':'free'}
+  const TIMED_CHALLENGE_SECONDS=Object.freeze({20:120,40:120,60:120});
+  function challengeTimeLimit(level){return TIMED_CHALLENGE_SECONDS[level]??120}
   function createLevel(level) { return createLevelDetails(level).bottles; }
   function getLevelProfile(level){
     const cycle=(level-1)%8,kind=['calm','standard','tight','open','twist','calm','open','standard'][cycle];
@@ -334,6 +337,7 @@
   }
   function createChallenge(level,solutionLength,bottleCount=4,profile=getLevelProfile(level).kind){
     const special=isSpecialLevel(level),milestone=Math.floor(level/10);
+    const mode=challengeMode(level);
     const type=!special?'standard':milestone===1?'moves':milestone===3?'space':milestone===2||milestone===5?'complex':'mixed';
     const margin={calm:.38,standard:.32,tight:.26,open:.4,twist:.3}[profile]||.32;
     const bottleBonus=Math.max(0,bottleCount-4);
@@ -342,7 +346,7 @@
     const extra=special?specialMargin[type]:retuned
       ?Math.max(4,Math.ceil(solutionLength*earlyMargin)+Math.floor(bottleBonus/4))
       :Math.max(3,Math.ceil(solutionLength*margin)+Math.floor(bottleBonus/2));
-    return {type,moveLimit:solutionLength+extra,reward:special?50+milestone*10:10,label:special?'Особый уровень':'Лимит ходов',special,solutionLength,profile,bottleCount};
+    return {type,mode,moveLimit:solutionLength+extra,...(mode==='time'?{timeLimitSeconds:challengeTimeLimit(level)}:{}),reward:special?50+milestone*10:10,label:mode==='time'?'Время':mode==='moves'?'Ходов осталось':'Свободное прохождение',special,solutionLength,profile,bottleCount};
   }
   // A reshuffle creates another certified layout while preserving color totals and vessel count.
   function reshuffle(bottles,level,seed=Date.now()){
@@ -365,5 +369,5 @@
     let amount=0;while(source.length&&source[source.length-1]===color&&target.length<CAPACITY){target.push(source.pop());amount++}
     return {ok:true,amount,color,won:solved(bottles,expectedColors)};
   }
-  window.WaterSort={CAPACITY,POUR_TIMING,PALETTE,LATE_PALETTE,paletteForLevel,solved,legalMoves,findTutorialMove,createLevel,createLevelDetails,newLevelDetails,createChallenge,getLevelProfile,reshuffle,isDeadlocked,isSpecialLevel,pour,isCompleteBottle,pourAnimationDuration};
+  window.WaterSort={CAPACITY,POUR_TIMING,PALETTE,LATE_PALETTE,paletteForLevel,solved,legalMoves,findTutorialMove,createLevel,createLevelDetails,newLevelDetails,createChallenge,challengeMode,challengeTimeLimit,getLevelProfile,reshuffle,isDeadlocked,isSpecialLevel,pour,isCompleteBottle,pourAnimationDuration};
 })();

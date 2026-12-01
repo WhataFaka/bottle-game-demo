@@ -300,3 +300,5 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   .bonus-actions{gap:6px;margin:0 0 4px}
   .bonus-button{min-height:34px;padding:6px 8px}
 }
+
+.level-card.free-level{grid-template-columns:1fr}.level-card.free-level .moves{display:none}

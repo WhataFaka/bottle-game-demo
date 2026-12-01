@@ -14,6 +14,7 @@
   <script src="js/hidden-colors.js" defer></script>
   <script src="js/hint-engine.js" defer></script>
   <script src="js/level-attempt.js" defer></script>
+  <script src="js/level-timer.js" defer></script>
   <script src="js/progression.js" defer></script>
   <script src="js/hint-access.js" defer></script>
   <script src="js/audio.js" defer></script>
@@ -44,9 +45,9 @@
       <h1 id="game-title">Цвета любят<br><span>порядок.</span></h1>
     </section>
 
-    <section class="level-card" aria-label="Текущий уровень и ходы">
+    <section class="level-card" id="level-card" aria-label="Текущий уровень и условия">
       <div class="level-readout"><span class="label">Уровень</span><strong id="level-value">1</strong></div>
-      <div class="moves"><span class="label" id="moves-label">Ходов осталось</span><strong id="moves-value">0</strong></div>
+      <div class="moves" id="moves"><span class="label" id="moves-label">Ходов осталось</span><strong id="moves-value">0</strong></div>
     </section>
     <div class="special-badge" id="special-badge" hidden>✦ ОСОБЫЙ УРОВЕНЬ <span id="special-type"></span></div>
 
@@ -119,6 +120,7 @@
     <p class="eyebrow" id="tutorial-kicker">ОБУЧЕНИЕ · УРОВЕНЬ 1</p><h2 id="tutorial-title">Первый перелив</h2><p class="win-copy" id="tutorial-copy"></p>
     <button class="next-button" id="tutorial-start">Понятно, начнём</button>
   </section></div>
+  <div class="modal-backdrop" id="timed-intro-modal" hidden><section class="win-card" role="dialog" aria-modal="true" aria-labelledby="timed-intro-title"><p class="eyebrow">УЛЬТРАСЛОЖНЫЙ УРОВЕНЬ · <span id="timed-intro-level">ВРЕМЯ</span></p><h2 id="timed-intro-title">Испытание на время</h2><p class="win-copy" id="timed-intro-copy">Собери все цвета до истечения времени.</p><button class="next-button" id="timed-start-button" type="button">Начать</button></section></div>
   <div class="modal-backdrop" id="admin-login-modal" hidden><section class="win-card" role="dialog" aria-modal="true" aria-labelledby="admin-login-title"><p class="eyebrow">ЗАЩИЩЁННЫЙ ДОСТУП</p><h2 id="admin-login-title">Администратор</h2><label class="setting-row">Секретный ключ <input id="admin-key" type="password" autocomplete="current-password"></label><p class="win-copy" id="admin-login-error"></p><button class="next-button" id="admin-login-submit">Войти</button><button class="secondary-button" id="admin-login-cancel">Отмена</button></section></div>
   <div class="modal-backdrop" id="admin-modal" hidden><section class="win-card admin-card" role="dialog" aria-modal="true" aria-labelledby="admin-title"><p class="eyebrow">ИЗОЛИРОВАННЫЙ ТЕСТОВЫЙ ПРОФИЛЬ</p><h2 id="admin-title">Панель тестирования</h2><label class="setting-row">Уровень <input id="admin-level" type="number" min="1" value="1"></label><div class="admin-readout" id="admin-readout" aria-live="polite"></div><div class="admin-actions"><button id="admin-go" class="next-button">Перейти</button><button id="admin-reset" class="secondary-button">Сброс теста</button><button id="admin-lives" class="secondary-button">+1 тестовая жизнь</button><button id="admin-coins" class="secondary-button">+500 тестовых монет</button><button id="admin-exit" class="secondary-button">Закрыть режим</button></div></section></div>
 
